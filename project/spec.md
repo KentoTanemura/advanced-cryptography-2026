@@ -442,8 +442,8 @@ Control API 経由のみ (DB 直接続禁止 — 操作自体が監査対象)。
 
 | 項目 | 目標 |
 |---|---|
-| Gateway 付加レイテンシ (外部 API 除く) | p50 < 50ms / p99 < 200ms |
-| スループット | 200 actions/s/tenant (§3.1.4 の直列化点込み。署名 ≤ 4ms が条件) |
+| Gateway 付加レイテンシ (外部 API 除く) | 目標 p50 < 50ms / p99 < 200ms。**実測 p50 3.7ms / p99 5.8ms**(開発機 + コンテナ PostgreSQL、同期スタンバイ無し) |
+| スループット | 目標 200 actions/s/tenant。**実測 635 actions/s**(単一テナント、並行16)。§3.1.4 の直列化点は実在するが律速ではない。同期スタンバイは commit 経路に往復を足すため低下する |
 | 可用性 | 99.9%。Gateway 停止時 fail-closed |
 | Intent 耐久性 (RPO=0 の構成条件) | PostgreSQL `synchronous_commit=on` + 同期スタンバイ quorum (`ANY 1 (…)`)、フェイルオーバーは同期スタンバイのみに限定。この構成でのみ「Intent commit 後にのみ外部作用」が RPO=0 を意味する |
 | バッチ→透明性ログ | ≤ 10 分、anchor ≤ 24h |
