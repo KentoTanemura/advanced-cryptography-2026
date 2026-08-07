@@ -111,7 +111,7 @@ action の状態機械:
 | 113 | 8 | sequence | per-tenant 単調増加・欠番不可 (u64 BE) |
 | 121 | 32 | previous_receipt_hash | per-tenant chain |
 | 153 | 32 | tool_hash | SHA-256(tool 名) |
-| 185 | 32 | purpose_hash | SHA-256(purpose) |
+| 185 | 32 | purpose_hash | **SHA-256(salt_purpose ‖ purpose)**。業務目的は語彙が小さく、無 salt では開示先が辞書で復元できる。`tool_hash` は `covered_tool` が回路の public input のため意図的に無 salt |
 | 217 | 32 | request_commitment | SHA-256(salt_req ‖ canonical_request) |
 | 249 | 32 | amount_commitment | SHA-256(salt_amt ‖ amount_le8)。金額なし tool は zero32 |
 | 281 | 32 | policy_version | Rego bundle SHA-256 |
