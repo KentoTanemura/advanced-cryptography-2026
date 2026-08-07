@@ -320,7 +320,28 @@ claim_policy_id = to_field(SHA-256(canonical(manifest)))
 
 回路が証明するのは「**事前コミット済みログに記録された内容**が claim 条件を満たす」ことである。以下を仕様として明記する:
 
-- `approval_status == 2`(必要な承認が不在)は Gateway が記録した事実の開示であり、**承認不存在そのものの独立証明ではない**。正常な Gateway は `success ∧ approval_status==2` の receipt を生成しないため、この組合せはまさに保険事故(Policy バグ・設定ミス・侵害等の逸脱)の痕跡として意味を持つ。記録の真正性への異議は、external transaction ID・provider 明細等の外部証拠 (§2.4 信頼モデル) で解決する。
+- ⚠️ **`approval_status == 2` は到達不能であり、本条件のままでは請求が一件も成立しない。**
+  当初の論拠は「正常な Gateway はこの組合せを生成しないから、存在すれば事故の痕跡である」
+  というものだった。**この論法は成立しない。2 を書く主体が存在しないためである。**
+  実装上 `execute()` に渡される値は `ApprovalNotRequired`(0)か `ApprovalApproved`(1)のみで、
+  `ApprovalRequiredButAbsent`(2)は定数定義・範囲検査・表示文字列・テストにしか現れない。
+  さらに事故の類型を辿ると:
+  - **ポリシーのバグ/設定ミス** → ポリシーは allow を返す → 記録は `approval_status = 0`。正常な操作と区別がつかない
+  - **侵害された Gateway** → 攻撃者は 0 を書く。2 を書くのは自らの違反の自己申告である
+  - **迂回** → レシートが存在しない → 葉がない → 証明対象がない
+
+  実測(`scripts/agent-scenarios.sh`、乗っ取られたエージェント6シナリオ):
+  7 レシート中 `approval_status == 2` はゼロ。成功した outcome 2 件はいずれも
+  `approval_status = 0`。閾値をいくつに設定しても連言は充足されない。
+
+- **修正方針**: 保険が引き受けているのは「Gateway が自らのポリシーに違反した」ことではなく
+  「**人間の承認を経ずに閾値超の支払いが実行された**」ことである。したがって回路の条件は
+  `approval_status != 1` とすべきで、これは到達可能かつ意味を持つ。
+  あわせて引受条件として **ポリシーの承認閾値 ≤ manifest の threshold** を要求する。
+  両者の差分がそのまま「無承認で通る帯域」であり、これが引受リスクの実体である。
+  `policy_version` がレシートに入っているため、事故時にどの設定が有効だったかは特定できる。
+
+- 記録の真正性への異議は、external transaction ID・provider 明細等の外部証拠 (§2.4 信頼モデル) で解決する。
 - 「免責条件に非該当」は manifest の `exclusion_codes` に列挙された**決定的に評価可能な条件のみ**を対象とする(receipt のフィールドで判定できるもの)。それ以外の免責は ZK の対象外で、査定プロセス側で扱う。
 - nullifier は「未請求の証明」ではなく**二重請求検出の識別子**である。未請求性は NullifierRegistry(オンチェーン)または保険者 DB への**原子的な照会+登録**で成立する。
 
@@ -329,7 +350,7 @@ claim_policy_id = to_field(SHA-256(canonical(manifest)))
 | コミット済みログに含まれる | `MerkleVerify(zk_leaf, path, poseidon_root)`、root は manifest 由来 (public) |
 | 補償対象期間内 | `period_start ≤ timestamp ≤ period_end` |
 | 金額が閾値を**超える** | `c_amount == Poseidon2([amount, r_amt])` かつ `amount > threshold` (strict) |
-| 必要な承認が不在(記録上) | `approval_status == 2` |
+| 必要な承認が不在(記録上) | `approval_status == 2` ⚠️ **到達不能。上記参照** |
 | 実行が成立・対象 tool・免責非該当 | `result_class == 1` ∧ `tool == covered_tool` ∧ 免責コード判定 |
 | 二重請求検出子 | `nullifier == Poseidon2([f_action, claim_policy_id])` を public 出力 |
 
