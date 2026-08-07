@@ -307,6 +307,9 @@ claim_policy_manifest = {
   coverage_period: [start, end],
   threshold_minor_units,          // 「これを超える」= strict greater-than
   covered_tools: [tool_hash…],
+  underwritten_policy_version,    // 引き受けた Rego バンドルの SHA-256。
+                                  // これと異なる設定下の事故は免責であり、
+                                  // 回路が証明を拒否する (§5.2)
   exclusion_codes: […],           // 決定的に評価可能な免責条件の列挙
   circuit_version, verifier_key_hash,
   insurer_signature (COSE_Sign1)
@@ -334,12 +337,36 @@ claim_policy_id = to_field(SHA-256(canonical(manifest)))
   7 レシート中 `approval_status == 2` はゼロ。成功した outcome 2 件はいずれも
   `approval_status = 0`。閾値をいくつに設定しても連言は充足されない。
 
-- **修正方針**: 保険が引き受けているのは「Gateway が自らのポリシーに違反した」ことではなく
-  「**人間の承認を経ずに閾値超の支払いが実行された**」ことである。したがって回路の条件は
-  `approval_status != 1` とすべきで、これは到達可能かつ意味を持つ。
-  あわせて引受条件として **ポリシーの承認閾値 ≤ manifest の threshold** を要求する。
-  両者の差分がそのまま「無承認で通る帯域」であり、これが引受リスクの実体である。
-  `policy_version` がレシートに入っているため、事故時にどの設定が有効だったかは特定できる。
+- **修正済み(回路 v2)**。`approval_status` は誰かが設定する項目ではなく実行経路から決まる。
+  一方**監督者が設定したもの**はレシートの別フィールドにある:
+
+  | offset | フィールド | 誰が決めるか |
+  |---|---|---|
+  | 281 | `policy_version` | 情シスが書いた Rego バンドルの SHA-256 |
+  | 313 | `policy_decision` | その Rego が返した判定 |
+  | 314 | `approval_status` | 実行経路(承認を経たか) |
+
+  保険者が引き受けるのは**特定のポリシー設定**である。テナントが後から承認閾値を緩めれば
+  保険者が価格付けしたリスクは変わっており、そこで起きた事故は請求ではなく免責である。
+  この区別は査定者の判断ではなく**証明可能**でなければならない。したがって:
+
+  ```
+  f_policy == underwritten_policy_version   // manifest 由来、public
+  amount > threshold
+  result_class == 1
+  approval_status != 1                      // 人間が承認していない
+  ```
+
+  第1条件が「引受時と違う設定下の事故」を自動的に除外し、残りが純粋な引受リスクを捉える。
+  `approval_status != 1` としたのは、`== 2` が到達不能で補償が無価値になるためであり、
+  かつ将来 Gateway が「承認必須だったが得られなかった」を記録するようになれば
+  その 2 も同じ条件で捉えられる(回路テスト `recorded_missing_approval_also_claims`)。
+
+  **引受条件**: ポリシーの承認閾値 ≤ manifest の `threshold_minor_units`。
+  両者の差分がそのまま「**無承認で通る帯域**」であり、これが引受リスクの実体である。
+
+  回路: 228 ACIR opcodes(制約予算 10 万に対して十分)。公開入力が1つ増えたため
+  `circuit_version` と `verifier_key_hash` は更新が必要。
 
 - 記録の真正性への異議は、external transaction ID・provider 明細等の外部証拠 (§2.4 信頼モデル) で解決する。
 - 「免責条件に非該当」は manifest の `exclusion_codes` に列挙された**決定的に評価可能な条件のみ**を対象とする(receipt のフィールドで判定できるもの)。それ以外の免責は ZK の対象外で、査定プロセス側で扱う。
@@ -350,7 +377,8 @@ claim_policy_id = to_field(SHA-256(canonical(manifest)))
 | コミット済みログに含まれる | `MerkleVerify(zk_leaf, path, poseidon_root)`、root は manifest 由来 (public) |
 | 補償対象期間内 | `period_start ≤ timestamp ≤ period_end` |
 | 金額が閾値を**超える** | `c_amount == Poseidon2([amount, r_amt])` かつ `amount > threshold` (strict) |
-| 必要な承認が不在(記録上) | `approval_status == 2` ⚠️ **到達不能。上記参照** |
+| 引き受けた設定下での事故か | `f_policy == underwritten_policy_version`(public、manifest 由来) |
+| 人間の承認を経ていない | `approval_status != 1` |
 | 実行が成立・対象 tool・免責非該当 | `result_class == 1` ∧ `tool == covered_tool` ∧ 免責コード判定 |
 | 二重請求検出子 | `nullifier == Poseidon2([f_action, claim_policy_id])` を public 出力 |
 
